@@ -24,7 +24,11 @@ func handleConnection(conn net.Conn) {
 	clientAddr := conn.RemoteAddr().String()
 	log.Printf("Client connected: %s", clientAddr)
 
-	conn.Write([]byte("Welcome! Type text and hit Enter.\n"))
+	_, err := conn.Write([]byte("Welcome! Type text and hit Enter.\n"))
+	if err != nil {
+		log.Printf("ERROR: Could not write to client: %v", err)
+		return
+	}
 
 	reader := bufio.NewReader(conn)
 
@@ -46,7 +50,12 @@ func handleConnection(conn net.Conn) {
 		}
 
 		response := fmt.Sprintf("ECHO: %s\n", strings.ToUpper(message))
-		conn.Write([]byte(response))
+
+		_, err = conn.Write([]byte(response))
+		if err != nil {
+			log.Printf("ERROR: Could not write to client: %v", err)
+			return
+		}
 	}
 }
 

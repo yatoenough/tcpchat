@@ -24,7 +24,11 @@ func (s *Server) Listen() {
 	if err != nil {
 		log.Fatalf("ERROR: Could not bind to address %s\n: %v", s.Addr, err)
 	}
-	defer listener.Close()
+
+	defer func() {
+		_ = listener.Close()
+	}()
+
 	log.Printf("Listening on %s\n", s.Addr)
 
 	for {
