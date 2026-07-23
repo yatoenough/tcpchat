@@ -4,23 +4,23 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"strings"
 
+	"github.com/yatoenough/yatonet/internal/hub"
 	"github.com/yatoenough/yatonet/internal/server"
 )
 
 func New() server.ConnHandler {
-	hub := NewHub()
+	hub := hub.NewHub()
 
 	return func(conn net.Conn) {
 		handleConnection(hub, conn)
 	}
 }
 
-func handleConnection(hub *Hub, conn net.Conn) {
+func handleConnection(hub *hub.Hub, conn net.Conn) {
 	defer closeConnection(hub, conn)
 
 	clientAddr := conn.RemoteAddr().String()
@@ -39,11 +39,6 @@ func handleConnection(hub *Hub, conn net.Conn) {
 	for {
 		message, err := reader.ReadString('\n')
 		if err != nil {
-			if err == io.EOF {
-				log.Printf("EOF from %s", clientAddr)
-				return
-			}
-
 			log.Printf("Read error from %s: %v", clientAddr, err)
 			return
 		}
@@ -58,7 +53,7 @@ func handleConnection(hub *Hub, conn net.Conn) {
 	}
 }
 
-func closeConnection(hub *Hub, conn net.Conn) {
+func closeConnection(hub *hub.Hub, conn net.Conn) {
 	hub.Unregister(conn)
 
 	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
