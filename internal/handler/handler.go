@@ -1,22 +1,53 @@
 package handler
 
 import (
+	"bufio"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net"
+	"strings"
 
 	"github.com/yatoenough/yatonet/internal/server"
 )
 
 func New() server.ConnHandler {
-	return handleConnection
+	return func(conn net.Conn) {
+		handleConnection(conn)
+	}
 }
 
 func handleConnection(conn net.Conn) {
 	defer closeConnection(conn)
-	log.Printf("New connection: %s", conn.RemoteAddr())
 
-	conn.Write([]byte("Hello, World!\n"))
+	clientAddr := conn.RemoteAddr().String()
+	log.Printf("Client connected: %s", clientAddr)
+
+	conn.Write([]byte("Welcome! Type text and hit Enter.\n"))
+
+	reader := bufio.NewReader(conn)
+
+	for {
+		message, err := reader.ReadString('\n')
+		if err != nil {
+			if err == io.EOF {
+				log.Printf("EOF from %s", clientAddr)
+				return
+			}
+
+			log.Printf("Read error from %s: %v", clientAddr, err)
+			return
+		}
+
+		message = strings.TrimSpace(message)
+		if len(message) == 0 {
+			continue
+		}
+
+		response := fmt.Sprintf("ECHO: %s\n", strings.ToUpper(message))
+		conn.Write([]byte(response))
+	}
 }
 
 func closeConnection(conn net.Conn) {
@@ -24,5 +55,5 @@ func closeConnection(conn net.Conn) {
 		log.Printf("ERROR: Failed to close connection cleanly: %v", err)
 	}
 
-	log.Printf("Connection %s closed", conn.RemoteAddr())
+	log.Printf("Client disconnected: %s", conn.RemoteAddr())
 }
