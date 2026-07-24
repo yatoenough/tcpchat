@@ -1,43 +1,97 @@
 package server
 
 import (
+	"context"
+	"fmt"
 	"log"
 	"net"
-)
+	"sync"
+	"time"
 
-type ConnHandler func(net.Conn)
+	"github.com/yatoenough/yatonet/internal/handler"
+	"github.com/yatoenough/yatonet/internal/hub"
+)
 
 type Server struct {
 	Addr    string
-	Handler ConnHandler
+	Handler func(net.Conn)
+	hub     *hub.Hub
+
+	listener net.Listener
+	mu       sync.Mutex
+	wg       sync.WaitGroup
+
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
-func New(addr string, handler ConnHandler) *Server {
+func New(addr string) *Server {
+	h := hub.NewHub()
+	handlerFunc := handler.New(h)
+
+	ctx, cancel := context.WithCancel(context.Background())
+
 	return &Server{
 		Addr:    addr,
-		Handler: handler,
+		Handler: handlerFunc,
+		hub:     h,
+		ctx:     ctx,
+		cancel:  cancel,
 	}
 }
 
-func (s *Server) Listen() {
+func (s *Server) Listen() error {
 	listener, err := net.Listen("tcp", s.Addr)
 	if err != nil {
-		log.Fatalf("ERROR: Could not bind to address %s\n: %v", s.Addr, err)
+		return err
 	}
 
-	defer func() {
-		_ = listener.Close()
-	}()
+	s.mu.Lock()
+	s.listener = listener
+	s.mu.Unlock()
 
 	log.Printf("Listening on %s\n", s.Addr)
 
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			log.Printf("ERROR: Failed accepting connection: %v", err)
-			continue
+			select {
+			case <-s.ctx.Done():
+				return nil
+			default:
+				log.Printf("ERROR: Failed accepting connection: %v\n", err)
+				continue
+			}
 		}
 
-		go s.Handler(conn)
+		s.wg.Go(func() {
+			s.Handler(conn)
+		})
+	}
+}
+
+func (s *Server) Shutdown() error {
+	s.cancel()
+
+	s.mu.Lock()
+	var err error
+	if s.listener != nil {
+		err = s.listener.Close()
+	}
+	s.mu.Unlock()
+
+	s.hub.Close()
+
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("shutdown timed out: %w", err)
 	}
 }

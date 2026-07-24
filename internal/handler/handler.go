@@ -4,17 +4,15 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"strings"
 
 	"github.com/yatoenough/yatonet/internal/hub"
-	"github.com/yatoenough/yatonet/internal/server"
 )
 
-func New() server.ConnHandler {
-	hub := hub.NewHub()
-
+func New(hub *hub.Hub) func(net.Conn) {
 	return func(conn net.Conn) {
 		handleConnection(hub, conn)
 	}
@@ -39,7 +37,9 @@ func handleConnection(hub *hub.Hub, conn net.Conn) {
 	for {
 		message, err := reader.ReadString('\n')
 		if err != nil {
-			log.Printf("Read error from %s: %v", clientAddr, err)
+			if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
+				log.Printf("Read error from %s: %v", clientAddr, err)
+			}
 			return
 		}
 
