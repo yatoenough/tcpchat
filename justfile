@@ -1,5 +1,5 @@
-cmd_path := "./cmd/yatonet"
-bin_name := "yatonet"
+cmd_path := "./cmd/tcpchat"
+bin_name := "tcpchat"
 build_dir := "build"
 
 build:

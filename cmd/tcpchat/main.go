@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/yatoenough/yatonet/internal/server"
+	"github.com/yatoenough/tcpchat/internal/server"
 )
 
 func main() {

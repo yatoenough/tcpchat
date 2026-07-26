@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yatoenough/yatonet/internal/handler"
-	"github.com/yatoenough/yatonet/internal/hub"
+	"github.com/yatoenough/tcpchat/internal/handler"
+	"github.com/yatoenough/tcpchat/internal/hub"
 )
 
 type Server struct {

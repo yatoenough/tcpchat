@@ -9,7 +9,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/yatoenough/yatonet/internal/hub"
+	"github.com/yatoenough/tcpchat/internal/hub"
 )
 
 func New(hub *hub.Hub) func(net.Conn) {
