@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/yatoenough/tcpchat/internal/hub"
+	"github.com/yatoenough/tcpchat/internal/utils"
 )
 
 func New(hub *hub.Hub) func(net.Conn) {
@@ -19,6 +20,7 @@ func New(hub *hub.Hub) func(net.Conn) {
 }
 
 func handleConnection(hub *hub.Hub, conn net.Conn) {
+	defer handleDisconnect(hub, conn)
 	clientAddr := conn.RemoteAddr().String()
 	log.Printf("Client connected: %s", clientAddr)
 
@@ -26,6 +28,7 @@ func handleConnection(hub *hub.Hub, conn net.Conn) {
 	_, err := conn.Write([]byte("Welcome! Enter your username.\n"))
 	if err != nil {
 		log.Printf("ERROR: Could not write to client: %v", err)
+		_ = conn.Close()
 		return
 	}
 
@@ -34,12 +37,21 @@ func handleConnection(hub *hub.Hub, conn net.Conn) {
 		if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
 			log.Printf("Read error from %s: %v", clientAddr, err)
 		}
+		_ = conn.Close()
 		return
 	}
 	username = strings.TrimSpace(username)
 
-	hub.RegisterWithUsername(username, conn)
-	defer hub.Unregister(username)
+	err = hub.RegisterWithUsername(username, conn)
+	if err != nil {
+		msg := fmt.Sprintf("User with username %s already registered.\n", username)
+		_, err := conn.Write([]byte(msg))
+		if err != nil {
+			log.Printf("ERROR: Could not write to client: %v", err)
+		}
+		_ = conn.Close()
+		return
+	}
 
 	_, err = conn.Write([]byte("Welcome! Type text and hit Enter.\n"))
 	if err != nil {
@@ -64,4 +76,13 @@ func handleConnection(hub *hub.Hub, conn net.Conn) {
 		response := fmt.Sprintf("[%s]: %s\n", username, message)
 		hub.Broadcast(username, response)
 	}
+}
+
+func handleDisconnect(hub *hub.Hub, conn net.Conn) {
+	if hub.ClientExists(conn) {
+		hub.Disconnect(conn)
+		return
+	}
+
+	utils.Disconnect(conn)
 }

@@ -5,6 +5,13 @@ import (
 	"log"
 	"net"
 	"sync"
+
+	"github.com/yatoenough/tcpchat/internal/utils"
+)
+
+var (
+	ErrHubClosed      = errors.New("hub is closed")
+	ErrUserRegistered = errors.New("user already d")
 )
 
 type client struct {
@@ -15,22 +22,36 @@ type client struct {
 type Hub struct {
 	mu       sync.RWMutex
 	clients  map[string]*client
+	conns    map[net.Conn]string
 	isClosed bool
 }
 
 func NewHub() *Hub {
 	return &Hub{
 		clients: make(map[string]*client),
+		conns:   make(map[net.Conn]string),
 	}
 }
 
-func (h *Hub) RegisterWithUsername(username string, conn net.Conn) {
+func (h *Hub) RegisterWithUsername(username string, conn net.Conn) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
 	if h.isClosed {
-		return
+		return ErrHubClosed
+	}
+	if _, ok := h.clients[username]; ok {
+		return ErrUserRegistered
 	}
 	h.clients[username] = &client{conn: conn}
+	h.conns[conn] = username
+
+	return nil
+}
+
+func (h *Hub) ClientExists(conn net.Conn) bool {
+	_, exists := h.conns[conn]
+	return exists
 }
 
 func (h *Hub) Unregister(username string) {
@@ -41,19 +62,32 @@ func (h *Hub) Unregister(username string) {
 		return
 	}
 
-	if err := client.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		log.Printf("ERROR: Failed to close connection cleanly: %v", err)
+	utils.Disconnect(client.conn)
+
+	delete(h.clients, username)
+	delete(h.conns, client.conn)
+}
+
+func (h *Hub) Disconnect(conn net.Conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	username, ok := h.conns[conn]
+	if !ok {
+		return
 	}
 
-	log.Printf("Client disconnected: %s", client.conn.RemoteAddr())
+	utils.Disconnect(conn)
+
 	delete(h.clients, username)
+	delete(h.conns, conn)
 }
 
 func (h *Hub) Broadcast(sender string, message string) {
 	h.mu.RLock()
 	targets := make([]*client, 0, len(h.clients))
-	for conn, cl := range h.clients {
-		if conn != sender {
+	for user, cl := range h.clients {
+		if user != sender {
 			targets = append(targets, cl)
 		}
 	}
@@ -84,16 +118,14 @@ func (h *Hub) Close() {
 		connsToClose = append(connsToClose, client.conn)
 	}
 	h.clients = make(map[string]*client)
+	h.conns = make(map[net.Conn]string)
 	h.mu.Unlock()
 
 	var wg sync.WaitGroup
 
-	for _, client := range connsToClose {
+	for _, conn := range connsToClose {
 		wg.Go(func() {
-			err := client.Close()
-			if err != nil {
-				log.Printf("ERROR: Could not safely close client %s: %v\n", client.RemoteAddr(), err)
-			}
+			utils.Disconnect(conn)
 		})
 	}
 
