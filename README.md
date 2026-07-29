@@ -26,8 +26,8 @@ just run
 
 ## Roadmap
 - [x] Core TCP chat functionality
-- [ ] Authentication & moderation features
-- [ ] Slash command system (`/quit`, `/ban`, etc.)
+- [ ] Authentication
+- [ ] Slash command system (`/quit`, `/help`)
 - [ ] Dedicated client application
 - [ ] End-to-end encryption
 - [ ] Server mesh topology & node auto-discovery
