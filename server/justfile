@@ -1,5 +1,5 @@
-cmd_path := "./cmd/tcpchat"
-bin_name := "tcpchat"
+cmd_path := "./cmd/server"
+bin_name := "tcpchat-server"
 build_dir := "build"
 
 build:

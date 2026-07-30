@@ -9,8 +9,8 @@ import (
 	"net"
 	"strings"
 
-	"github.com/yatoenough/tcpchat/internal/command"
-	"github.com/yatoenough/tcpchat/internal/hub"
+	"github.com/yatoenough/tcpchat/server/internal/command"
+	"github.com/yatoenough/tcpchat/server/internal/hub"
 )
 
 const (

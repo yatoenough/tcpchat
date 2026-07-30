@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yatoenough/tcpchat/internal/handler"
-	"github.com/yatoenough/tcpchat/internal/hub"
-	"github.com/yatoenough/tcpchat/internal/user"
+	"github.com/yatoenough/tcpchat/server/internal/handler"
+	"github.com/yatoenough/tcpchat/server/internal/hub"
+	"github.com/yatoenough/tcpchat/server/internal/user"
 )
 
 var ErrAlreadyListening = errors.New("server is already listening")

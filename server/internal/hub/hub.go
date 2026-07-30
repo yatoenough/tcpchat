@@ -6,8 +6,8 @@ import (
 	"net"
 	"sync"
 
-	"github.com/yatoenough/tcpchat/internal/user"
-	"github.com/yatoenough/tcpchat/internal/utils"
+	"github.com/yatoenough/tcpchat/server/internal/user"
+	"github.com/yatoenough/tcpchat/server/internal/utils"
 )
 
 var (
