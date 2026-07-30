@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"github.com/yatoenough/tcpchat/internal/hub"
 	"github.com/yatoenough/tcpchat/internal/user"
 )
+
+var ErrAlreadyListening = errors.New("server is already listening")
 
 type Server struct {
 	Addr    string
@@ -48,6 +51,18 @@ func (s *Server) Listen() error {
 	}
 
 	s.mu.Lock()
+	if s.listener != nil {
+		s.mu.Unlock()
+		_ = listener.Close()
+		return ErrAlreadyListening
+	}
+	select {
+	case <-s.ctx.Done():
+		s.mu.Unlock()
+		_ = listener.Close()
+		return nil
+	default:
+	}
 	s.listener = listener
 	s.mu.Unlock()
 
@@ -60,7 +75,7 @@ func (s *Server) Listen() error {
 			case <-s.ctx.Done():
 				return nil
 			default:
-				log.Printf("ERROR: Failed accepting connection: %v\n", err)
+				log.Printf("accept connection: %v", err)
 				continue
 			}
 		}
@@ -93,6 +108,9 @@ func (s *Server) Shutdown() error {
 	case <-done:
 		return err
 	case <-time.After(5 * time.Second):
-		return fmt.Errorf("shutdown timed out: %w", err)
+		if err != nil {
+			return fmt.Errorf("shutdown timed out: %w", err)
+		}
+		return errors.New("shutdown timed out")
 	}
 }

@@ -26,7 +26,7 @@ just run
 
 ## Roadmap
 - [x] Core TCP chat functionality
-- [ ] Authentication
+- [x] Authentication
 - [ ] Slash command system (`/quit`, `/help`)
 - [ ] Dedicated client application
 - [ ] End-to-end encryption

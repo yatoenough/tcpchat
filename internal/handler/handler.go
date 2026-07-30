@@ -10,7 +10,12 @@ import (
 	"strings"
 
 	"github.com/yatoenough/tcpchat/internal/hub"
-	"github.com/yatoenough/tcpchat/internal/utils"
+)
+
+const (
+	usernamePrompt = "Welcome! Enter your username.\n"
+	keyPrompt      = "Enter key: "
+	chatPrompt     = "Welcome! Type text and hit Enter.\n"
 )
 
 func New(hub *hub.Hub) func(net.Conn) {
@@ -24,47 +29,53 @@ func handleConnection(h *hub.Hub, conn net.Conn) {
 	log.Printf("Client connected: %s", conn.RemoteAddr())
 
 	reader := bufio.NewReader(conn)
-	_, err := conn.Write([]byte("Welcome! Enter your username.\n"))
-	if err != nil {
-		log.Printf("ERROR: Could not write to client: %v", err)
-		_ = conn.Close()
+	if err := write(conn, usernamePrompt); err != nil {
 		return
 	}
 
-	username, err := reader.ReadString('\n')
+	username, err := readLine(conn, reader)
 	if err != nil {
-		if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
-			log.Printf("Read error from %s: %v", conn.RemoteAddr(), err)
-		}
-		_ = conn.Close()
 		return
 	}
-	username = strings.TrimSpace(username)
 
-	err = h.RegisterWithUsername(username, conn)
+	key, err := h.Register(username, conn)
 	if err != nil {
-		var msg string
-		if errors.Is(err, hub.ErrUserRegistered) {
+		switch {
+		case errors.Is(err, hub.ErrUserRegistered):
 			login(h, username, conn, reader)
 			return
-		} else if errors.Is(err, hub.ErrUserLoggedIn) {
-			msg = fmt.Sprintf("User with username %s already logged in now.\n", username)
+		case errors.Is(err, hub.ErrUserLoggedIn):
+			_ = write(conn, fmt.Sprintf("User %q is already logged in.\n", username))
+		case errors.Is(err, hub.ErrInvalidUsername):
+			_ = write(conn, "Username cannot be empty.\n")
+		default:
+			log.Printf("registration failed for %q: %v", username, err)
+			_ = write(conn, "Registration failed.\n")
 		}
-
-		_, err := conn.Write([]byte(msg))
-		if err != nil {
-			log.Printf("ERROR: Could not write to client: %v", err)
-		}
-		_ = conn.Close()
 		return
 	}
 
+	if err := write(conn, fmt.Sprintf("Registered. Your access key: %s\n", key)); err != nil {
+		return
+	}
 	chat(conn, username, h, reader)
 }
 
 func login(h *hub.Hub, username string, conn net.Conn, reader *bufio.Reader) {
-	key := utils.Read("Enter key: ", conn, reader)
-	if !h.Store.CanLogin(username, key) {
+	if err := write(conn, keyPrompt); err != nil {
+		return
+	}
+
+	key, err := readLine(conn, reader)
+	if err != nil {
+		return
+	}
+	if err := h.Login(username, key, conn); err != nil {
+		if errors.Is(err, hub.ErrUserLoggedIn) {
+			_ = write(conn, fmt.Sprintf("User %q is already logged in.\n", username))
+		} else {
+			_ = write(conn, "Login failed.\n")
+		}
 		return
 	}
 
@@ -72,23 +83,17 @@ func login(h *hub.Hub, username string, conn net.Conn, reader *bufio.Reader) {
 }
 
 func chat(conn net.Conn, username string, h *hub.Hub, reader *bufio.Reader) {
-	_, err := conn.Write([]byte("Welcome! Type text and hit Enter.\n"))
-	if err != nil {
-		log.Printf("ERROR: Could not write to client: %v", err)
+	if err := write(conn, chatPrompt); err != nil {
 		return
 	}
 
 	for {
-		message, err := reader.ReadString('\n')
+		message, err := readLine(conn, reader)
 		if err != nil {
-			if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
-				log.Printf("Read error from %s: %v", conn.RemoteAddr(), err)
-			}
 			return
 		}
 
-		message = strings.TrimSpace(message)
-		if len(message) == 0 {
+		if message == "" {
 			continue
 		}
 
@@ -103,5 +108,27 @@ func handleDisconnect(hub *hub.Hub, conn net.Conn) {
 		return
 	}
 
-	utils.Disconnect(conn)
+	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Printf("close connection to %s: %v", conn.RemoteAddr(), err)
+	}
+}
+
+func readLine(conn net.Conn, reader *bufio.Reader) (string, error) {
+	input, err := reader.ReadString('\n')
+	if err != nil {
+		if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
+			log.Printf("read from %s: %v", conn.RemoteAddr(), err)
+		}
+		return "", err
+	}
+
+	return strings.TrimSpace(input), nil
+}
+
+func write(conn net.Conn, message string) error {
+	if _, err := io.WriteString(conn, message); err != nil {
+		log.Printf("write to %s: %v", conn.RemoteAddr(), err)
+		return err
+	}
+	return nil
 }

@@ -11,9 +11,11 @@ import (
 )
 
 var (
-	ErrHubClosed      = errors.New("hub is closed")
-	ErrUserRegistered = errors.New("user already registered")
-	ErrUserLoggedIn   = errors.New("user already logged in now")
+	ErrHubClosed       = errors.New("hub is closed")
+	ErrInvalidUsername = errors.New("username cannot be empty")
+	ErrUserRegistered  = errors.New("user already registered")
+	ErrUserLoggedIn    = errors.New("user is already logged in")
+	ErrInvalidLogin    = errors.New("invalid username or key")
 )
 
 type client struct {
@@ -25,11 +27,11 @@ type Hub struct {
 	mu       sync.RWMutex
 	clients  map[string]*client
 	conns    map[net.Conn]string
-	Store    *user.UserStore
+	Store    *user.Store
 	isClosed bool
 }
 
-func NewHub(userStore *user.UserStore) *Hub {
+func NewHub(userStore *user.Store) *Hub {
 	return &Hub{
 		clients: make(map[string]*client),
 		conns:   make(map[net.Conn]string),
@@ -37,36 +39,61 @@ func NewHub(userStore *user.UserStore) *Hub {
 	}
 }
 
-func (h *Hub) RegisterWithUsername(username string, conn net.Conn) error {
+func (h *Hub) Register(username string, conn net.Conn) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.isClosed {
+		return "", ErrHubClosed
+	}
+	if username == "" {
+		return "", ErrInvalidUsername
+	}
+	if h.Store.UserRegistered(username) {
+		if _, ok := h.clients[username]; ok {
+			return "", ErrUserLoggedIn
+		}
+		return "", ErrUserRegistered
+	}
+
+	key, err := h.Store.RegisterUser(username)
+	if err != nil {
+		return "", err
+	}
+
+	h.addClient(username, conn)
+	return key, nil
+}
+
+func (h *Hub) Login(username, key string, conn net.Conn) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	if h.isClosed {
 		return ErrHubClosed
 	}
-	if h.Store.UserRegistered(username) {
-		if _, ok := h.clients[username]; ok {
-			return ErrUserLoggedIn
-		}
-		return ErrUserRegistered
+	if _, loggedIn := h.clients[username]; loggedIn {
+		return ErrUserLoggedIn
+	}
+	if !h.Store.CanLogin(username, key) {
+		return ErrInvalidLogin
 	}
 
-	key, err := h.Store.RegisterUser(username)
-	if err != nil {
-		return err
-	}
-
-	h.clients[username] = &client{conn: conn}
-	h.conns[conn] = username
-
-	log.Printf("%s: %s", username, key)
-
+	h.addClient(username, conn)
 	return nil
 }
 
 func (h *Hub) ClientExists(conn net.Conn) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
 	_, exists := h.conns[conn]
 	return exists
+}
+
+func (h *Hub) addClient(username string, conn net.Conn) {
+	h.clients[username] = &client{conn: conn}
+	h.conns[conn] = username
 }
 
 func (h *Hub) Unregister(username string) {
@@ -115,7 +142,7 @@ func (h *Hub) Broadcast(sender string, message string) {
 		cl.mu.Unlock()
 
 		if err != nil {
-			log.Printf("ERROR: Broadcast write to %s failed: %v", cl.conn.RemoteAddr(), err)
+			log.Printf("broadcast to %s failed: %v", cl.conn.RemoteAddr(), err)
 		}
 	}
 }
