@@ -9,6 +9,7 @@ import (
 	"net"
 	"strings"
 
+	"github.com/yatoenough/tcpchat/internal/command"
 	"github.com/yatoenough/tcpchat/internal/hub"
 )
 
@@ -94,6 +95,18 @@ func chat(conn net.Conn, username string, h *hub.Hub, reader *bufio.Reader) {
 		}
 
 		if message == "" {
+			continue
+		}
+
+		if result := command.Parse(message); result.Handled {
+			if result.Response != "" {
+				if err := write(conn, result.Response); err != nil {
+					return
+				}
+			}
+			if result.Quit {
+				return
+			}
 			continue
 		}
 

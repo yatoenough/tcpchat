@@ -24,10 +24,20 @@ or using [justfile](https://github.com/casey/just)
 just run
 ```
 
+## Commands
+
+Commands begin with `:` and are handled by the server; they are not sent to
+other chat participants.
+
+| Command | Description |
+| --- | --- |
+| `:help` | Display the available commands. |
+| `:quit` | Disconnect from the chat. |
+
 ## Roadmap
 - [x] Core TCP chat functionality
 - [x] Authentication
-- [ ] Slash command system (`/quit`, `/help`)
+- [x] Command system (`:quit`, `:help`)
 - [ ] Dedicated client application
 - [ ] End-to-end encryption
 - [ ] Server mesh topology & node auto-discovery
