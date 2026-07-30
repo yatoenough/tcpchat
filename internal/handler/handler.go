@@ -19,10 +19,9 @@ func New(hub *hub.Hub) func(net.Conn) {
 	}
 }
 
-func handleConnection(hub *hub.Hub, conn net.Conn) {
-	defer handleDisconnect(hub, conn)
-	clientAddr := conn.RemoteAddr().String()
-	log.Printf("Client connected: %s", clientAddr)
+func handleConnection(h *hub.Hub, conn net.Conn) {
+	defer handleDisconnect(h, conn)
+	log.Printf("Client connected: %s", conn.RemoteAddr())
 
 	reader := bufio.NewReader(conn)
 	_, err := conn.Write([]byte("Welcome! Enter your username.\n"))
@@ -35,16 +34,23 @@ func handleConnection(hub *hub.Hub, conn net.Conn) {
 	username, err := reader.ReadString('\n')
 	if err != nil {
 		if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
-			log.Printf("Read error from %s: %v", clientAddr, err)
+			log.Printf("Read error from %s: %v", conn.RemoteAddr(), err)
 		}
 		_ = conn.Close()
 		return
 	}
 	username = strings.TrimSpace(username)
 
-	err = hub.RegisterWithUsername(username, conn)
+	err = h.RegisterWithUsername(username, conn)
 	if err != nil {
-		msg := fmt.Sprintf("User with username %s already registered.\n", username)
+		var msg string
+		if errors.Is(err, hub.ErrUserRegistered) {
+			login(h, username, conn, reader)
+			return
+		} else if errors.Is(err, hub.ErrUserLoggedIn) {
+			msg = fmt.Sprintf("User with username %s already logged in now.\n", username)
+		}
+
 		_, err := conn.Write([]byte(msg))
 		if err != nil {
 			log.Printf("ERROR: Could not write to client: %v", err)
@@ -53,7 +59,20 @@ func handleConnection(hub *hub.Hub, conn net.Conn) {
 		return
 	}
 
-	_, err = conn.Write([]byte("Welcome! Type text and hit Enter.\n"))
+	chat(conn, username, h, reader)
+}
+
+func login(h *hub.Hub, username string, conn net.Conn, reader *bufio.Reader) {
+	key := utils.Read("Enter key: ", conn, reader)
+	if !h.Store.CanLogin(username, key) {
+		return
+	}
+
+	chat(conn, username, h, reader)
+}
+
+func chat(conn net.Conn, username string, h *hub.Hub, reader *bufio.Reader) {
+	_, err := conn.Write([]byte("Welcome! Type text and hit Enter.\n"))
 	if err != nil {
 		log.Printf("ERROR: Could not write to client: %v", err)
 		return
@@ -63,7 +82,7 @@ func handleConnection(hub *hub.Hub, conn net.Conn) {
 		message, err := reader.ReadString('\n')
 		if err != nil {
 			if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
-				log.Printf("Read error from %s: %v", clientAddr, err)
+				log.Printf("Read error from %s: %v", conn.RemoteAddr(), err)
 			}
 			return
 		}
@@ -74,7 +93,7 @@ func handleConnection(hub *hub.Hub, conn net.Conn) {
 		}
 
 		response := fmt.Sprintf("[%s]: %s\n", username, message)
-		hub.Broadcast(username, response)
+		h.Broadcast(username, response)
 	}
 }
 

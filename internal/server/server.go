@@ -10,6 +10,7 @@ import (
 
 	"github.com/yatoenough/tcpchat/internal/handler"
 	"github.com/yatoenough/tcpchat/internal/hub"
+	"github.com/yatoenough/tcpchat/internal/user"
 )
 
 type Server struct {
@@ -26,7 +27,7 @@ type Server struct {
 }
 
 func New(addr string) *Server {
-	h := hub.NewHub()
+	h := hub.NewHub(user.NewStore())
 	handlerFunc := handler.New(h)
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -6,12 +6,14 @@ import (
 	"net"
 	"sync"
 
+	"github.com/yatoenough/tcpchat/internal/user"
 	"github.com/yatoenough/tcpchat/internal/utils"
 )
 
 var (
 	ErrHubClosed      = errors.New("hub is closed")
-	ErrUserRegistered = errors.New("user already d")
+	ErrUserRegistered = errors.New("user already registered")
+	ErrUserLoggedIn   = errors.New("user already logged in now")
 )
 
 type client struct {
@@ -23,13 +25,15 @@ type Hub struct {
 	mu       sync.RWMutex
 	clients  map[string]*client
 	conns    map[net.Conn]string
+	Store    *user.UserStore
 	isClosed bool
 }
 
-func NewHub() *Hub {
+func NewHub(userStore *user.UserStore) *Hub {
 	return &Hub{
 		clients: make(map[string]*client),
 		conns:   make(map[net.Conn]string),
+		Store:   userStore,
 	}
 }
 
@@ -40,11 +44,22 @@ func (h *Hub) RegisterWithUsername(username string, conn net.Conn) error {
 	if h.isClosed {
 		return ErrHubClosed
 	}
-	if _, ok := h.clients[username]; ok {
+	if h.Store.UserRegistered(username) {
+		if _, ok := h.clients[username]; ok {
+			return ErrUserLoggedIn
+		}
 		return ErrUserRegistered
 	}
+
+	key, err := h.Store.RegisterUser(username)
+	if err != nil {
+		return err
+	}
+
 	h.clients[username] = &client{conn: conn}
 	h.conns[conn] = username
+
+	log.Printf("%s: %s", username, key)
 
 	return nil
 }
