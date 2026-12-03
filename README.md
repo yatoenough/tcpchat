@@ -27,15 +27,49 @@ just run
 
 The server listens on `:6767` by default; pass `-addr` to change it
 (e.g. `go run ./cmd/server -addr 127.0.0.1:7000` or `just run -addr 127.0.0.1:7000`).
-Until the dedicated client is ready, connect with any line-based TCP tool,
-e.g. `nc localhost 6767`.
 
-3. Run the tests
+3. Run the client (in another terminal)
 
 ```bash
-cd server
-go test -race ./...   # or: just test
+cd client
+go run ./cmd/client -user alice   # or: just run -user alice
 ```
+
+Any line-based TCP tool works too, e.g. `nc localhost 6767`.
+
+4. Run the tests
+
+```bash
+(cd server && go test -race ./...)   # or: just test, in each directory
+(cd client && go test -race ./...)
+```
+
+## Client
+
+A terminal UI built with [Bubble Tea](https://github.com/charmbracelet/bubbletea).
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-addr` | `localhost:6767` | Server address. |
+| `-user` | | Username to fill in on the login screen. |
+| `-keys` | `<config dir>/tcpchat/keys.json` | File where access keys are saved. |
+
+When you register, the client saves your access key (per server and username)
+in the key file, readable only by you. Next time you log in with that username
+it sends the key automatically. If the server rejects the saved key, the
+client asks for it and saves the key you enter. The config dir is
+`~/Library/Application Support` on macOS, `~/.config` on Linux and
+`%AppData%` on Windows.
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Connect / send message |
+| `Tab` | Switch login field |
+| `PgUp` / `PgDn`, mouse wheel | Scroll history |
+| `Esc` | Back to login (while connecting or entering a key) |
+| `Ctrl+C` | Quit |
+
+Messages starting with `:` are sent to the server as commands.
 
 ## Authentication
 
@@ -59,6 +93,6 @@ other chat participants.
 - [x] Core TCP chat functionality
 - [x] Authentication
 - [x] Command system (`:quit`, `:help`)
-- [ ] Dedicated client application
+- [x] Dedicated client application
 - [ ] End-to-end encryption
 - [ ] Server mesh topology & node auto-discovery
