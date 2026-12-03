@@ -7,10 +7,14 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/yatoenough/tcpchat/server/internal/command"
 	"github.com/yatoenough/tcpchat/server/internal/hub"
+	"github.com/yatoenough/tcpchat/server/internal/ratelimit"
 	"github.com/yatoenough/tcpchat/server/internal/user"
 )
 
@@ -18,78 +22,110 @@ const (
 	usernamePrompt = "Welcome! Enter your username.\n"
 	keyPrompt      = "Enter key: "
 	chatPrompt     = "Welcome! Type text and hit Enter.\n"
+
+	// MaxLineLength is the longest line, in bytes, a client may send.
+	MaxLineLength = 4096
+
+	authTimeout  = time.Minute      // per prompt before logging in
+	idleTimeout  = 30 * time.Minute // between messages once logged in
+	writeTimeout = 10 * time.Second
+
+	maxLoginFailures   = 5
+	loginFailureWindow = time.Minute
 )
 
-func New(hub *hub.Hub) func(net.Conn) {
+func New(h *hub.Hub) func(net.Conn) {
+	limiter := ratelimit.New(maxLoginFailures, loginFailureWindow)
+
 	return func(conn net.Conn) {
-		handleConnection(hub, conn)
+		scanner := bufio.NewScanner(conn)
+		scanner.Buffer(make([]byte, 0, 512), MaxLineLength)
+
+		s := &session{hub: h, conn: conn, scanner: scanner, limiter: limiter}
+		s.run()
 	}
 }
 
-func handleConnection(h *hub.Hub, conn net.Conn) {
-	defer handleDisconnect(h, conn)
-	log.Printf("Client connected: %s", conn.RemoteAddr())
+type session struct {
+	hub     *hub.Hub
+	conn    net.Conn
+	scanner *bufio.Scanner
+	limiter *ratelimit.Limiter
+}
 
-	reader := bufio.NewReader(conn)
-	if err := write(conn, usernamePrompt); err != nil {
+func (s *session) run() {
+	defer s.disconnect()
+	log.Printf("Client connected: %s", s.conn.RemoteAddr())
+
+	if err := s.write(usernamePrompt); err != nil {
 		return
 	}
 
-	username, err := readLine(conn, reader)
+	username, err := s.readLine(authTimeout)
 	if err != nil {
 		return
 	}
 
-	key, err := h.Register(username, conn)
+	key, err := s.hub.Register(username, s.conn)
 	if err != nil {
 		switch {
 		case errors.Is(err, hub.ErrUserRegistered):
-			login(h, username, conn, reader)
-			return
+			s.login(username)
 		case errors.Is(err, user.ErrInvalidUsername):
-			_ = write(conn, "Username must be 1-32 characters: letters, digits, '_' or '-'.\n")
+			_ = s.write("Username must be 1-32 characters: letters, digits, '_' or '-'.\n")
 		default:
 			log.Printf("registration failed for %q: %v", username, err)
-			_ = write(conn, "Registration failed.\n")
+			_ = s.write("Registration failed.\n")
 		}
 		return
 	}
 
-	if err := write(conn, fmt.Sprintf("Registered. Your access key: %s\n", key)); err != nil {
+	if err := s.write(fmt.Sprintf("Registered. Your access key: %s\n", key)); err != nil {
 		return
 	}
-	chat(conn, username, h, reader)
+	s.chat(username)
 }
 
-func login(h *hub.Hub, username string, conn net.Conn, reader *bufio.Reader) {
-	if err := write(conn, keyPrompt); err != nil {
+func (s *session) login(username string) {
+	ip := remoteIP(s.conn)
+	if !s.limiter.Allowed(ip) {
+		_ = s.write("Too many failed login attempts. Try again later.\n")
 		return
 	}
 
-	key, err := readLine(conn, reader)
+	if err := s.write(keyPrompt); err != nil {
+		return
+	}
+
+	key, err := s.readLine(authTimeout)
 	if err != nil {
 		return
 	}
-	name, err := h.Login(username, key, conn)
+
+	name, err := s.hub.Login(username, key, s.conn)
 	if err != nil {
-		if errors.Is(err, hub.ErrUserLoggedIn) {
-			_ = write(conn, fmt.Sprintf("User %q is already logged in.\n", username))
-		} else {
-			_ = write(conn, "Login failed.\n")
+		switch {
+		case errors.Is(err, hub.ErrUserLoggedIn):
+			_ = s.write(fmt.Sprintf("User %q is already logged in.\n", username))
+		case errors.Is(err, hub.ErrInvalidLogin):
+			s.limiter.Fail(ip)
+			_ = s.write("Login failed.\n")
+		default:
+			_ = s.write("Login failed.\n")
 		}
 		return
 	}
 
-	chat(conn, name, h, reader)
+	s.chat(name)
 }
 
-func chat(conn net.Conn, username string, h *hub.Hub, reader *bufio.Reader) {
-	if err := write(conn, chatPrompt); err != nil {
+func (s *session) chat(username string) {
+	if err := s.write(chatPrompt); err != nil {
 		return
 	}
 
 	for {
-		message, err := readLine(conn, reader)
+		message, err := s.readLine(idleTimeout)
 		if err != nil {
 			return
 		}
@@ -100,7 +136,7 @@ func chat(conn net.Conn, username string, h *hub.Hub, reader *bufio.Reader) {
 
 		if result := command.Parse(message); result.Handled {
 			if result.Response != "" {
-				if err := write(conn, result.Response); err != nil {
+				if err := s.write(result.Response); err != nil {
 					return
 				}
 			}
@@ -110,36 +146,74 @@ func chat(conn net.Conn, username string, h *hub.Hub, reader *bufio.Reader) {
 			continue
 		}
 
-		response := fmt.Sprintf("[%s]: %s\n", username, message)
-		h.Broadcast(username, response)
+		s.hub.Broadcast(username, fmt.Sprintf("[%s]: %s\n", username, message))
 	}
 }
 
-func handleDisconnect(h *hub.Hub, conn net.Conn) {
-	h.Remove(conn)
+func (s *session) disconnect() {
+	s.hub.Remove(s.conn)
 
-	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		log.Printf("close connection to %s: %v", conn.RemoteAddr(), err)
+	if err := s.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Printf("close connection to %s: %v", s.conn.RemoteAddr(), err)
 	}
-	log.Printf("Client disconnected: %s", conn.RemoteAddr())
+	log.Printf("Client disconnected: %s", s.conn.RemoteAddr())
 }
 
-func readLine(conn net.Conn, reader *bufio.Reader) (string, error) {
-	input, err := reader.ReadString('\n')
-	if err != nil {
-		if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
-			log.Printf("read from %s: %v", conn.RemoteAddr(), err)
+// readLine reads one line, waiting at most timeout. The line is sanitized
+// and trimmed of surrounding whitespace.
+func (s *session) readLine(timeout time.Duration) (string, error) {
+	_ = s.conn.SetReadDeadline(time.Now().Add(timeout))
+
+	if !s.scanner.Scan() {
+		err := s.scanner.Err()
+		switch {
+		case err == nil:
+			return "", io.EOF
+		case errors.Is(err, bufio.ErrTooLong):
+			_ = s.write(fmt.Sprintf("Line too long (max %d bytes).\n", MaxLineLength))
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			_ = s.write("Timed out.\n")
+		case !errors.Is(err, net.ErrClosed):
+			log.Printf("read from %s: %v", s.conn.RemoteAddr(), err)
 		}
 		return "", err
 	}
 
-	return strings.TrimSpace(input), nil
+	return strings.TrimSpace(Sanitize(s.scanner.Text())), nil
 }
 
-func write(conn net.Conn, message string) error {
-	if _, err := io.WriteString(conn, message); err != nil {
-		log.Printf("write to %s: %v", conn.RemoteAddr(), err)
+func (s *session) write(message string) error {
+	_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	if _, err := io.WriteString(s.conn, message); err != nil {
+		if !errors.Is(err, net.ErrClosed) {
+			log.Printf("write to %s: %v", s.conn.RemoteAddr(), err)
+		}
 		return err
 	}
 	return nil
+}
+
+// Sanitize makes client input safe to show on other terminals: invalid UTF-8
+// is replaced, tabs become spaces, and control and bidirectional formatting
+// characters (which can inject terminal escape sequences or disguise text)
+// are removed.
+func Sanitize(s string) string {
+	s = strings.ToValidUTF8(s, "�")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func remoteIP(conn net.Conn) string {
+	addr := conn.RemoteAddr().String()
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return addr
 }
