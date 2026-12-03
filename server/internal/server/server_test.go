@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"regexp"
@@ -284,4 +285,26 @@ func TestPublicKeysAreRelayed(t *testing.T) {
 		t.Fatalf("alice received unexpected data: %q", got)
 	}
 	bob.expect("Left alice\n")
+}
+
+func TestRosterFitsManyUsers(t *testing.T) {
+	s := startServer(t)
+
+	// More users than a client's send queue holds.
+	const users = 80
+	for i := range users {
+		c, _ := register(t, s, fmt.Sprintf("user%d", i))
+		c.send(":pubkey " + strings.Repeat("A", 43))
+	}
+
+	last, _ := register(t, s, "last")
+	last.send(":pubkey " + strings.Repeat("A", 43))
+	seen := make(map[string]bool)
+	for len(seen) < users {
+		fields := strings.Fields(last.expect("\n"))
+		if len(fields) != 3 || fields[0] != "Key" {
+			t.Fatalf("unexpected roster line %q", fields)
+		}
+		seen[fields[1]] = true
+	}
 }

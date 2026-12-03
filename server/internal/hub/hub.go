@@ -157,7 +157,8 @@ func (h *Hub) Remove(conn net.Conn) bool {
 
 // PublishKey sets the end-to-end public key of the client on conn. The key
 // is announced to every other client as "Key <name> <key>", and the client
-// is sent the same line for every other user who has published one. Key
+// is sent the same line for every other user who has published one, as a
+// single queued message so a large roster cannot overflow its queue. Key
 // lines and departures all go through the clients' send queues, so each
 // client sees them in a consistent order.
 func (h *Hub) PublishKey(conn net.Conn, key string) error {
@@ -171,10 +172,14 @@ func (h *Hub) PublishKey(conn net.Conn, key string) error {
 	c.pubKey = key
 	h.announce(c, []byte(fmt.Sprintf("Key %s %s\n", c.name, key)))
 
+	var roster []byte
 	for _, other := range h.clients {
 		if other != c && other.pubKey != "" {
-			h.queue(c, []byte(fmt.Sprintf("Key %s %s\n", other.name, other.pubKey)))
+			roster = fmt.Appendf(roster, "Key %s %s\n", other.name, other.pubKey)
 		}
+	}
+	if len(roster) > 0 {
+		h.queue(c, roster)
 	}
 	return nil
 }
