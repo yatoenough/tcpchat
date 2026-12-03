@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
@@ -55,7 +55,7 @@ type session struct {
 
 func (s *session) run() {
 	defer s.disconnect()
-	log.Printf("Client connected: %s", s.conn.RemoteAddr())
+	slog.Info("client connected", "remote", s.conn.RemoteAddr())
 
 	if err := s.write(usernamePrompt); err != nil {
 		return
@@ -74,7 +74,7 @@ func (s *session) run() {
 		case errors.Is(err, user.ErrInvalidUsername):
 			_ = s.write("Username must be 1-32 characters: letters, digits, '_' or '-'.\n")
 		default:
-			log.Printf("registration failed for %q: %v", username, err)
+			slog.Error("registration failed", "username", username, "err", err)
 			_ = s.write("Registration failed.\n")
 		}
 		return
@@ -154,9 +154,9 @@ func (s *session) disconnect() {
 	s.hub.Remove(s.conn)
 
 	if err := s.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		log.Printf("close connection to %s: %v", s.conn.RemoteAddr(), err)
+		slog.Warn("close connection failed", "remote", s.conn.RemoteAddr(), "err", err)
 	}
-	log.Printf("Client disconnected: %s", s.conn.RemoteAddr())
+	slog.Info("client disconnected", "remote", s.conn.RemoteAddr())
 }
 
 // readLine reads one line, waiting at most timeout. The line is sanitized
@@ -174,7 +174,7 @@ func (s *session) readLine(timeout time.Duration) (string, error) {
 		case errors.Is(err, os.ErrDeadlineExceeded):
 			_ = s.write("Timed out.\n")
 		case !errors.Is(err, net.ErrClosed):
-			log.Printf("read from %s: %v", s.conn.RemoteAddr(), err)
+			slog.Warn("read failed", "remote", s.conn.RemoteAddr(), "err", err)
 		}
 		return "", err
 	}
@@ -186,7 +186,7 @@ func (s *session) write(message string) error {
 	_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 	if _, err := io.WriteString(s.conn, message); err != nil {
 		if !errors.Is(err, net.ErrClosed) {
-			log.Printf("write to %s: %v", s.conn.RemoteAddr(), err)
+			slog.Warn("write failed", "remote", s.conn.RemoteAddr(), "err", err)
 		}
 		return err
 	}

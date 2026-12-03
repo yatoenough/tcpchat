@@ -2,7 +2,7 @@ package hub
 
 import (
 	"errors"
-	"log"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
@@ -39,7 +39,7 @@ func (c *client) writeLoop() {
 		case msg := <-c.send:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 			if _, err := c.conn.Write(msg); err != nil {
-				log.Printf("write to %s: %v", c.conn.RemoteAddr(), err)
+				slog.Warn("write failed", "remote", c.conn.RemoteAddr(), "err", err)
 				// Closing the connection unblocks the reader, whose
 				// cleanup removes the client from the hub.
 				_ = c.conn.Close()
@@ -164,7 +164,7 @@ func (h *Hub) Broadcast(sender string, message string) {
 		select {
 		case c.send <- msg:
 		default:
-			log.Printf("client %s is too slow, disconnecting", c.conn.RemoteAddr())
+			slog.Warn("client too slow, disconnecting", "remote", c.conn.RemoteAddr())
 			_ = c.conn.Close()
 		}
 	}

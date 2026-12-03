@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
@@ -71,7 +71,7 @@ func (s *Server) Listen() error {
 	s.listener = listener
 	s.mu.Unlock()
 
-	log.Printf("Listening on %s\n", listener.Addr())
+	slog.Info("listening", "addr", listener.Addr())
 
 	var delay time.Duration
 	for {
@@ -82,7 +82,7 @@ func (s *Server) Listen() error {
 			}
 
 			delay = max(minAcceptDelay, min(delay*2, maxAcceptDelay))
-			log.Printf("accept connection: %v; retrying in %v", err, delay)
+			slog.Warn("accept failed", "err", err, "retry_in", delay)
 
 			select {
 			case <-time.After(delay):

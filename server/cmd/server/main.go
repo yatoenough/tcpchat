@@ -2,7 +2,7 @@ package main
 
 import (
 	"flag"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -27,17 +27,19 @@ func main() {
 	select {
 	case err := <-errCh:
 		if err != nil {
-			log.Fatalf("Server error: %v", err)
+			slog.Error("server error", "err", err)
+			os.Exit(1)
 		}
 		return
 	case <-stop:
 	}
 
-	log.Println("Shutting down server...")
+	slog.Info("shutting down server")
 
 	if err := s.Shutdown(); err != nil {
-		log.Printf("Error during shutdown: %v\n", err)
+		slog.Error("shutdown failed", "err", err)
+		os.Exit(1)
 	}
 
-	log.Println("Server stopped cleanly.")
+	slog.Info("server stopped cleanly")
 }
