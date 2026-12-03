@@ -3,7 +3,7 @@ bin_name := "tcpchat-server"
 build_dir := "build"
 
 build:
-    @go build -o {{ build_dir }}/{{ bin_name }} ./{{ cmd_path }}
+    @go build -o {{ build_dir }}/{{ bin_name }} {{ cmd_path }}
 
 run *args: build
     @./{{ build_dir }}/{{ bin_name }} {{ args }}
