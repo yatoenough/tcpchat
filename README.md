@@ -110,13 +110,15 @@ server still sees who talks to whom, when, and roughly how much.
 
 ## Commands
 
-Commands begin with `:` and are handled by the server; they are not sent to
-other chat participants.
+Commands begin with `:` and are handled by the server, except `:trust`,
+which the client handles; they are not sent to other chat participants.
 
 | Command | Description |
 | --- | --- |
 | `:help` | Display the available commands. |
 | `:quit` | Disconnect from the chat. |
+| `:pubkey <key>` | Publish your end-to-end encryption key. The client sends this for you. |
+| `:trust <name>` | Trust a user's changed encryption key. Handled by the client, never sent to the server. |
 
 ## Roadmap
 - [x] Core TCP chat functionality

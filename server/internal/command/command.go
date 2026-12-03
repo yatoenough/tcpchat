@@ -2,7 +2,10 @@ package command
 
 import "strings"
 
-const HelpText = "Commands:\n  :help  Show this help message.\n  :quit  Disconnect from the chat.\n"
+const HelpText = "Commands:\n" +
+	"  :help          Show this help message.\n" +
+	"  :quit          Disconnect from the chat.\n" +
+	"  :pubkey <key>  Publish your end-to-end encryption key (the client does this).\n"
 
 type Result struct {
 	Handled  bool

@@ -17,6 +17,8 @@ const (
 	RegisteredPrefix = "Registered. Your access key: "
 	JoinedLine       = "Welcome! Type text and hit Enter."
 	GoodbyeLine      = "Goodbye."
+	// HelpHeader starts the server's :help output.
+	HelpHeader = "Commands:"
 
 	// PubkeyCommand publishes our end-to-end public key.
 	PubkeyCommand = ":pubkey "

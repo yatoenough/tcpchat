@@ -421,3 +421,20 @@ func TestChatViewFitsWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpListsClientCommands(t *testing.T) {
+	h := joinWithPeer(t, openStore(t), func(c net.Conn) {
+		say(c, "Commands:\n  :help          Show this help message.\n")
+	})
+	h.until("help", func(Model) bool { return h.linesContain("Show this help") })
+
+	var got []string
+	for _, l := range h.m.lines {
+		if strings.Contains(l, "Commands:") || strings.Contains(l, ":trust") || strings.Contains(l, "Show this help") {
+			got = append(got, l)
+		}
+	}
+	if len(got) != 3 || !strings.Contains(got[0], "Commands:") || !strings.Contains(got[1], ":trust <name>") {
+		t.Fatalf("help lines = %q; want :trust listed right after the header", got)
+	}
+}

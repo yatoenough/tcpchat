@@ -422,6 +422,10 @@ func (m Model) handleEvent(ev protocol.Event) (tea.Model, tea.Cmd) {
 			m.saidGoodbye = true
 		}
 		m.addLine(systemLine(ev.Text))
+		if ev.Text == protocol.HelpHeader && m.state == stateChat {
+			// List the commands the client handles itself with the server's.
+			m.addLine(systemLine(trustHelp))
+		}
 
 	case protocol.Disconnected:
 		return m.handleDisconnect(ev.Err)

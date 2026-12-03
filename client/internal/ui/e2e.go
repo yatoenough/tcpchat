@@ -15,6 +15,9 @@ import (
 // and never sent to the server.
 const trustCommand = ":trust"
 
+// trustHelp is shown in the server's :help output, aligned with its lines.
+const trustHelp = "  " + trustCommand + " <name>  Trust a user's changed encryption key (client only)."
+
 // peer is another online user who published an end-to-end key.
 type peer struct {
 	name string
