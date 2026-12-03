@@ -5,8 +5,11 @@ build_dir := "build"
 build:
     @go build -o {{ build_dir }}/{{ bin_name }} {{ cmd_path }}
 
-run: build
-    @./{{ build_dir }}/{{ bin_name }}
+run *args: build
+    @./{{ build_dir }}/{{ bin_name }} {{ args }}
+
+test:
+    @go test -race ./...
 
 [unix]
 clean:
