@@ -28,6 +28,9 @@ type Entry struct {
 
 // Store is a JSON file of saved keys:
 // {"server": {"lowercased username": {"name": ..., "key": ..., ...}}}.
+//
+// Several clients may share the file, so it is read again before every
+// lookup and change rather than trusted from when it was opened.
 type Store struct {
 	mu   sync.Mutex
 	path string
@@ -45,22 +48,32 @@ func DefaultPath() (string, error) {
 
 // Open loads the store at path. A missing file is an empty store.
 func Open(path string) (*Store, error) {
-	s := &Store{path: path, data: make(map[string]map[string]Entry)}
-
-	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	s := &Store{path: path}
+	if err := s.load(); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &s.data); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
-	}
-	if s.data == nil {
-		s.data = make(map[string]map[string]Entry)
-	}
 	return s, nil
+}
+
+// load reads the file into s.data. A missing file is an empty store. On
+// error s.data is left unchanged.
+func (s *Store) load() error {
+	data := make(map[string]map[string]Entry)
+
+	b, err := os.ReadFile(s.path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err == nil {
+		if err := json.Unmarshal(b, &data); err != nil {
+			return fmt.Errorf("parse %s: %w", s.path, err)
+		}
+		if data == nil {
+			data = make(map[string]map[string]Entry)
+		}
+	}
+	s.data = data
+	return nil
 }
 
 // Path returns the file the store is saved to.
@@ -74,6 +87,9 @@ func (s *Store) Get(server, username string) (Entry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// If the file cannot be read now, answer from what was last read.
+	_ = s.load()
+
 	e, ok := s.data[server][strings.ToLower(username)]
 	return e, ok
 }
@@ -84,6 +100,9 @@ func (s *Store) Put(server, username, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.load(); err != nil {
+		return err
+	}
 	if s.data[server] == nil {
 		s.data[server] = make(map[string]Entry)
 	}
@@ -113,6 +132,9 @@ func (s *Store) update(server, username string, change func(*Entry)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.load(); err != nil {
+		return err
+	}
 	id := strings.ToLower(username)
 	e, ok := s.data[server][id]
 	if !ok {

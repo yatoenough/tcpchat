@@ -96,3 +96,41 @@ func TestIdentityAndPeers(t *testing.T) {
 		t.Fatalf("Get = %+v; want key K2, identity ID, peer bob pinned", e)
 	}
 }
+
+func TestSharedFileKeepsOtherClientsChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keys.json")
+
+	// Two clients open the file before either saves anything.
+	a, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.Put("srv", "alice", "KA"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Put("srv", "bob", "KB"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.PinPeer("srv", "alice", "bob", "PUB"); err != nil {
+		t.Fatal(err)
+	}
+
+	if e, ok := a.Get("srv", "bob"); !ok || e.Key != "KB" {
+		t.Fatalf("a does not see bob saved by b: %+v %v", e, ok)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := reopened.Get("srv", "bob"); e.Key != "KB" {
+		t.Fatalf("bob's key was overwritten: %+v", e)
+	}
+	if e, _ := reopened.Get("srv", "alice"); e.Key != "KA" || e.Peers["bob"] != "PUB" {
+		t.Fatalf("alice's entry lost: %+v", e)
+	}
+}
