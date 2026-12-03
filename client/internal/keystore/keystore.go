@@ -12,14 +12,22 @@ import (
 	"sync"
 )
 
+// ErrNoEntry is returned when updating an account that was never saved.
+var ErrNoEntry = errors.New("no saved account")
+
 // Entry is a saved account.
 type Entry struct {
 	Name string `json:"name"`
 	Key  string `json:"key"`
+	// Identity is the encoded end-to-end private key.
+	Identity string `json:"identity,omitempty"`
+	// Peers pins other users' end-to-end public keys, by lowercased name,
+	// as first seen.
+	Peers map[string]string `json:"peers,omitempty"`
 }
 
 // Store is a JSON file of saved keys:
-// {"server": {"lowercased username": {"name": ..., "key": ...}}}.
+// {"server": {"lowercased username": {"name": ..., "key": ..., ...}}}.
 type Store struct {
 	mu   sync.Mutex
 	path string
@@ -70,7 +78,8 @@ func (s *Store) Get(server, username string) (Entry, bool) {
 	return e, ok
 }
 
-// Put saves key for username on server and writes the file.
+// Put saves key for username on server and writes the file. The account's
+// identity and pinned peers are kept.
 func (s *Store) Put(server, username, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -78,7 +87,39 @@ func (s *Store) Put(server, username, key string) error {
 	if s.data[server] == nil {
 		s.data[server] = make(map[string]Entry)
 	}
-	s.data[server][strings.ToLower(username)] = Entry{Name: username, Key: key}
+	id := strings.ToLower(username)
+	e := s.data[server][id]
+	e.Name, e.Key = username, key
+	s.data[server][id] = e
+	return s.save()
+}
+
+// PutIdentity saves the end-to-end identity of a saved account.
+func (s *Store) PutIdentity(server, username, identity string) error {
+	return s.update(server, username, func(e *Entry) { e.Identity = identity })
+}
+
+// PinPeer records peer's public key for a saved account.
+func (s *Store) PinPeer(server, username, peer, key string) error {
+	return s.update(server, username, func(e *Entry) {
+		if e.Peers == nil {
+			e.Peers = make(map[string]string)
+		}
+		e.Peers[strings.ToLower(peer)] = key
+	})
+}
+
+func (s *Store) update(server, username string, change func(*Entry)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	id := strings.ToLower(username)
+	e, ok := s.data[server][id]
+	if !ok {
+		return ErrNoEntry
+	}
+	change(&e)
+	s.data[server][id] = e
 	return s.save()
 }
 

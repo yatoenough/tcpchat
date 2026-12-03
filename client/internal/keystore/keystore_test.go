@@ -62,3 +62,37 @@ func TestOpenRejectsCorruptFile(t *testing.T) {
 		t.Fatal("Open accepted a corrupt file")
 	}
 }
+
+func TestIdentityAndPeers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keys.json")
+	if err := os.WriteFile(path, []byte(`{"srv":{"alice":{"name":"Alice","key":"K1"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open file without identities: %v", err)
+	}
+	if err := s.PutIdentity("srv", "bob", "ID"); err != ErrNoEntry {
+		t.Fatalf("PutIdentity for unknown account = %v, want ErrNoEntry", err)
+	}
+	if err := s.PutIdentity("srv", "ALICE", "ID"); err != nil {
+		t.Fatalf("PutIdentity: %v", err)
+	}
+	if err := s.PinPeer("srv", "alice", "Bob", "PUB"); err != nil {
+		t.Fatalf("PinPeer: %v", err)
+	}
+	// A new access key must not drop the identity or pins.
+	if err := s.Put("srv", "Alice", "K2"); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	e, _ := reopened.Get("srv", "alice")
+	if e.Key != "K2" || e.Identity != "ID" || e.Peers["bob"] != "PUB" {
+		t.Fatalf("Get = %+v; want key K2, identity ID, peer bob pinned", e)
+	}
+}
