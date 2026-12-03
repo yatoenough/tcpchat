@@ -345,19 +345,16 @@ func (m Model) handleEvent(ev protocol.Event) (tea.Model, tea.Cmd) {
 
 	case protocol.Registered:
 		m.addLine(systemLine(fmt.Sprintf("Registered as %s. Your access key: %s", m.username, ev.Key)))
-		switch {
-		case m.keys == nil:
+		if m.keys == nil {
 			reason := "key storage is unavailable"
 			if m.keysErr != nil {
 				reason = m.keysErr.Error()
 			}
 			m.addLine(errorLine("Could not save the key (" + reason + "). Write it down."))
-		default:
-			if err := m.keys.Put(m.addr, m.username, ev.Key); err != nil {
-				m.addLine(errorLine("Could not save the key: " + err.Error() + ". Write it down."))
-			} else {
-				m.addLine(systemLine("Key saved to " + m.keys.Path()))
-			}
+		} else if err := m.keys.Put(m.addr, m.username, ev.Key); err != nil {
+			m.addLine(errorLine("Could not save the key: " + err.Error() + ". Write it down."))
+		} else {
+			m.addLine(systemLine("Key saved to " + m.keys.Path()))
 		}
 
 	case protocol.Joined:
