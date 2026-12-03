@@ -9,20 +9,24 @@ A multi-client TCP chat server built with concurrent connection handling, messag
 
 ```bash
 git clone https://github.com/yatoenough/tcpchat.git
-cd tcp-chat-server
+cd tcpchat
 ```
 
 2. Run the server
 
 ```bash
-go run cmd/tcpchat/main.go
+cd server
+go run ./cmd/server
 ```
 
-or using [justfile](https://github.com/casey/just)
+or using [justfile](https://github.com/casey/just) from the `server` directory
 
 ```bash
 just run
 ```
+
+The server listens on `:6767` by default. Until the dedicated client is ready,
+connect with any line-based TCP tool, e.g. `nc localhost 6767`.
 
 ## Commands
 

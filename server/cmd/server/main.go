@@ -12,15 +12,22 @@ import (
 func main() {
 	s := server.New(":6767")
 
+	errCh := make(chan error, 1)
 	go func() {
-		if err := s.Listen(); err != nil {
-			log.Printf("Server stop error: %v\n", err)
-		}
+		errCh <- s.Listen()
 	}()
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			log.Fatalf("Server error: %v", err)
+		}
+		return
+	case <-stop:
+	}
 
 	log.Println("Shutting down server...")
 

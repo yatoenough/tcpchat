@@ -1,3 +1,3 @@
-module github.com/yatoenough/tcpchat/server
+module github.com/yatoenough/tcpchat/client
 
 go 1.26.5
