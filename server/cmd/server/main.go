@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"log"
 	"os"
 	"os/signal"
@@ -10,7 +11,10 @@ import (
 )
 
 func main() {
-	s := server.New(":6767")
+	addr := flag.String("addr", ":6767", "TCP address to listen on")
+	flag.Parse()
+
+	s := server.New(*addr)
 
 	errCh := make(chan error, 1)
 	go func() {
