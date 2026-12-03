@@ -2,6 +2,8 @@
 
 A multi-client TCP chat server built with concurrent connection handling, message broadcasting, and thread-safe client management. Designed to demonstrate low-level network programming and socket management over raw TCP sockets. Uses goroutines for per-client socket reading/writing and synchronized channels for thread-safe message broadcasting. *Currently in early development stage, features and architecture may change*
 
+![tcpchat client: two users chatting](example/chat.png)
+
 
 ## Installation and running
 
