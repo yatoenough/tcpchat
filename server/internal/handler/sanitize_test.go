@@ -9,7 +9,7 @@ func TestSanitize(t *testing.T) {
 		"clear\x1b[2Jscreen":   "clear[2Jscreen",
 		"bell\a":               "bell",
 		"cr\rlf":               "crlf",
-		"rtl ‮gnp.exe":    "rtl gnp.exe",
+		"rtl \u202Egnp.exe":    "rtl gnp.exe",
 		"bad utf8 \xff":        "bad utf8 �",
 		"unicode ok: привет ✓": "unicode ok: привет ✓",
 	}
