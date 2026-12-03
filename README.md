@@ -37,7 +37,9 @@ cd client
 go run ./cmd/client -user alice   # or: just run -user alice
 ```
 
-Any line-based TCP tool works too, e.g. `nc localhost 6767`.
+Any line-based TCP tool can connect too, e.g. `nc localhost 6767`, but it
+cannot read messages from the client: they are end-to-end encrypted (see
+[Encryption](#encryption)), so it only shows `!e2e ...` lines.
 
 4. Run the tests
 
@@ -101,8 +103,10 @@ ciphertext and cannot read or forge them.
   other person in some other way to rule out a server swapping keys. If
   someone's key later changes, the client warns you and encrypts nothing for
   them until you type `:trust <name>`.
-- Messages that were not encrypted, such as those from `nc` users, are
-  tagged `[unencrypted]`. `nc` users see only ciphertext from clients.
+- Raw TCP tools such as `nc` cannot decrypt, so their users cannot read
+  messages sent from the client and see only `[name]: !e2e ...` lines. Their
+  own messages are sent unencrypted and show up in the client tagged
+  `[unencrypted]`.
 
 Limitations: there is no forward secrecy (a stolen identity key exposes
 past messages sent to it), messages only reach users who are online, and the
