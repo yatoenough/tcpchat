@@ -5,59 +5,91 @@ import (
 	"log"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/yatoenough/tcpchat/server/internal/user"
-	"github.com/yatoenough/tcpchat/server/internal/utils"
+)
+
+const (
+	// sendBufferSize is how many outgoing messages may be queued for a client
+	// before it is considered too slow and disconnected.
+	sendBufferSize = 64
+	writeTimeout   = 10 * time.Second
 )
 
 var (
-	ErrHubClosed       = errors.New("hub is closed")
-	ErrInvalidUsername = errors.New("username cannot be empty")
-	ErrUserRegistered  = errors.New("user already registered")
-	ErrUserLoggedIn    = errors.New("user is already logged in")
-	ErrInvalidLogin    = errors.New("invalid username or key")
+	ErrHubClosed      = errors.New("hub is closed")
+	ErrUserRegistered = errors.New("user already registered")
+	ErrUserLoggedIn   = errors.New("user is already logged in")
+	ErrInvalidLogin   = errors.New("invalid username or key")
 )
 
 type client struct {
+	name string
 	conn net.Conn
-	mu   sync.Mutex
+	send chan []byte
+	done chan struct{}
+}
+
+// writeLoop delivers queued messages to the client so that a slow reader
+// never blocks the goroutine that broadcasts a message.
+func (c *client) writeLoop() {
+	for {
+		select {
+		case msg := <-c.send:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+			if _, err := c.conn.Write(msg); err != nil {
+				log.Printf("write to %s: %v", c.conn.RemoteAddr(), err)
+				// Closing the connection unblocks the reader, whose
+				// cleanup removes the client from the hub.
+				_ = c.conn.Close()
+				return
+			}
+		case <-c.done:
+			return
+		}
+	}
 }
 
 type Hub struct {
 	mu       sync.RWMutex
-	clients  map[string]*client
-	conns    map[net.Conn]string
-	Store    *user.Store
+	clients  map[string]*client // keyed by normalized username
+	conns    map[net.Conn]*client
+	store    *user.Store
 	isClosed bool
 }
 
 func NewHub(userStore *user.Store) *Hub {
 	return &Hub{
 		clients: make(map[string]*client),
-		conns:   make(map[net.Conn]string),
-		Store:   userStore,
+		conns:   make(map[net.Conn]*client),
+		store:   userStore,
 	}
 }
 
+// Register creates a new account for username and joins conn to the chat.
+// It returns the generated access key. If the username is taken it returns
+// ErrUserRegistered and the caller should ask for a key and call Login.
 func (h *Hub) Register(username string, conn net.Conn) (string, error) {
+	if err := user.ValidateUsername(username); err != nil {
+		return "", err
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	if h.isClosed {
 		return "", ErrHubClosed
 	}
-	if username == "" {
-		return "", ErrInvalidUsername
-	}
-	if h.Store.UserRegistered(username) {
-		if _, ok := h.clients[username]; ok {
-			return "", ErrUserLoggedIn
-		}
+	if h.store.UserRegistered(username) {
 		return "", ErrUserRegistered
 	}
 
-	key, err := h.Store.RegisterUser(username)
+	key, err := h.store.RegisterUser(username)
 	if err != nil {
+		if errors.Is(err, user.ErrUsernameRegistered) {
+			return "", ErrUserRegistered
+		}
 		return "", err
 	}
 
@@ -65,88 +97,80 @@ func (h *Hub) Register(username string, conn net.Conn) (string, error) {
 	return key, nil
 }
 
-func (h *Hub) Login(username, key string, conn net.Conn) error {
+// Login joins conn to the chat as an existing user. It returns the username
+// as it was registered.
+func (h *Hub) Login(username, key string, conn net.Conn) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	if h.isClosed {
-		return ErrHubClosed
+		return "", ErrHubClosed
 	}
-	if _, loggedIn := h.clients[username]; loggedIn {
-		return ErrUserLoggedIn
+	// Check the key first so that callers without it cannot learn who is online.
+	name, ok := h.store.CanLogin(username, key)
+	if !ok {
+		return "", ErrInvalidLogin
 	}
-	if !h.Store.CanLogin(username, key) {
-		return ErrInvalidLogin
+	if _, loggedIn := h.clients[user.Normalize(name)]; loggedIn {
+		return "", ErrUserLoggedIn
 	}
 
-	h.addClient(username, conn)
-	return nil
+	h.addClient(name, conn)
+	return name, nil
 }
 
-func (h *Hub) ClientExists(conn net.Conn) bool {
+func (h *Hub) addClient(name string, conn net.Conn) {
+	c := &client{
+		name: name,
+		conn: conn,
+		send: make(chan []byte, sendBufferSize),
+		done: make(chan struct{}),
+	}
+	h.clients[user.Normalize(name)] = c
+	h.conns[conn] = c
+	go c.writeLoop()
+}
+
+// Remove takes conn out of the chat and stops its writer. It does not close
+// the connection. It reports whether conn belonged to a logged-in client.
+func (h *Hub) Remove(conn net.Conn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	c, ok := h.conns[conn]
+	if !ok {
+		return false
+	}
+
+	delete(h.clients, user.Normalize(c.name))
+	delete(h.conns, conn)
+	close(c.done)
+	return true
+}
+
+// Broadcast queues message for every logged-in client except sender.
+// Clients whose queue is full are disconnected.
+func (h *Hub) Broadcast(sender string, message string) {
+	msg := []byte(message)
+	senderID := user.Normalize(sender)
+
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	_, exists := h.conns[conn]
-	return exists
-}
-
-func (h *Hub) addClient(username string, conn net.Conn) {
-	h.clients[username] = &client{conn: conn}
-	h.conns[conn] = username
-}
-
-func (h *Hub) Unregister(username string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	client, ok := h.clients[username]
-	if !ok {
-		return
-	}
-
-	utils.Disconnect(client.conn)
-
-	delete(h.clients, username)
-	delete(h.conns, client.conn)
-}
-
-func (h *Hub) Disconnect(conn net.Conn) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	username, ok := h.conns[conn]
-	if !ok {
-		return
-	}
-
-	utils.Disconnect(conn)
-
-	delete(h.clients, username)
-	delete(h.conns, conn)
-}
-
-func (h *Hub) Broadcast(sender string, message string) {
-	h.mu.RLock()
-	targets := make([]*client, 0, len(h.clients))
-	for user, cl := range h.clients {
-		if user != sender {
-			targets = append(targets, cl)
+	for id, c := range h.clients {
+		if id == senderID {
+			continue
 		}
-	}
-	h.mu.RUnlock()
-
-	msgBytes := []byte(message)
-	for _, cl := range targets {
-		cl.mu.Lock()
-		_, err := cl.conn.Write(msgBytes)
-		cl.mu.Unlock()
-
-		if err != nil {
-			log.Printf("broadcast to %s failed: %v", cl.conn.RemoteAddr(), err)
+		select {
+		case c.send <- msg:
+		default:
+			log.Printf("client %s is too slow, disconnecting", c.conn.RemoteAddr())
+			_ = c.conn.Close()
 		}
 	}
 }
 
+// Close disconnects every client and makes the hub reject new ones.
 func (h *Hub) Close() {
 	h.mu.Lock()
 	if h.isClosed {
@@ -155,21 +179,16 @@ func (h *Hub) Close() {
 	}
 	h.isClosed = true
 
-	connsToClose := make([]net.Conn, 0, len(h.clients))
-	for _, client := range h.clients {
-		connsToClose = append(connsToClose, client.conn)
+	clients := make([]*client, 0, len(h.conns))
+	for _, c := range h.conns {
+		clients = append(clients, c)
+		close(c.done)
 	}
 	h.clients = make(map[string]*client)
-	h.conns = make(map[net.Conn]string)
+	h.conns = make(map[net.Conn]*client)
 	h.mu.Unlock()
 
-	var wg sync.WaitGroup
-
-	for _, conn := range connsToClose {
-		wg.Go(func() {
-			utils.Disconnect(conn)
-		})
+	for _, c := range clients {
+		_ = c.conn.Close()
 	}
-
-	wg.Wait()
 }

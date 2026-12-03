@@ -11,6 +11,7 @@ import (
 
 	"github.com/yatoenough/tcpchat/server/internal/command"
 	"github.com/yatoenough/tcpchat/server/internal/hub"
+	"github.com/yatoenough/tcpchat/server/internal/user"
 )
 
 const (
@@ -45,10 +46,8 @@ func handleConnection(h *hub.Hub, conn net.Conn) {
 		case errors.Is(err, hub.ErrUserRegistered):
 			login(h, username, conn, reader)
 			return
-		case errors.Is(err, hub.ErrUserLoggedIn):
-			_ = write(conn, fmt.Sprintf("User %q is already logged in.\n", username))
-		case errors.Is(err, hub.ErrInvalidUsername):
-			_ = write(conn, "Username cannot be empty.\n")
+		case errors.Is(err, user.ErrInvalidUsername):
+			_ = write(conn, "Username must be 1-32 characters: letters, digits, '_' or '-'.\n")
 		default:
 			log.Printf("registration failed for %q: %v", username, err)
 			_ = write(conn, "Registration failed.\n")
@@ -71,7 +70,8 @@ func login(h *hub.Hub, username string, conn net.Conn, reader *bufio.Reader) {
 	if err != nil {
 		return
 	}
-	if err := h.Login(username, key, conn); err != nil {
+	name, err := h.Login(username, key, conn)
+	if err != nil {
 		if errors.Is(err, hub.ErrUserLoggedIn) {
 			_ = write(conn, fmt.Sprintf("User %q is already logged in.\n", username))
 		} else {
@@ -80,7 +80,7 @@ func login(h *hub.Hub, username string, conn net.Conn, reader *bufio.Reader) {
 		return
 	}
 
-	chat(conn, username, h, reader)
+	chat(conn, name, h, reader)
 }
 
 func chat(conn net.Conn, username string, h *hub.Hub, reader *bufio.Reader) {
@@ -115,15 +115,13 @@ func chat(conn net.Conn, username string, h *hub.Hub, reader *bufio.Reader) {
 	}
 }
 
-func handleDisconnect(hub *hub.Hub, conn net.Conn) {
-	if hub.ClientExists(conn) {
-		hub.Disconnect(conn)
-		return
-	}
+func handleDisconnect(h *hub.Hub, conn net.Conn) {
+	h.Remove(conn)
 
 	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		log.Printf("close connection to %s: %v", conn.RemoteAddr(), err)
 	}
+	log.Printf("Client disconnected: %s", conn.RemoteAddr())
 }
 
 func readLine(conn net.Conn, reader *bufio.Reader) (string, error) {
