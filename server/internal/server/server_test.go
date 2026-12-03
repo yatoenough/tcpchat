@@ -197,7 +197,7 @@ func TestOverlongLineDisconnects(t *testing.T) {
 	s := startServer(t)
 	c := dial(t, s)
 	c.expect("Enter your username.\n")
-	c.send(strings.Repeat("x", 10_000))
+	c.send(strings.Repeat("x", 20_000))
 	c.expect("Line too long")
 	c.expectClosed()
 }
@@ -254,4 +254,34 @@ func TestSlowClientDoesNotBlockOthers(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("fast client was blocked by the slow one")
 	}
+}
+
+func TestPublicKeysAreRelayed(t *testing.T) {
+	s := startServer(t)
+	alice, _ := register(t, s, "alice")
+	bob, _ := register(t, s, "bob")
+
+	keyA := strings.Repeat("A", 43)
+	keyB := strings.Repeat("B", 42) + "E"
+
+	alice.send(":pubkey " + keyA)
+	bob.expect("Key alice " + keyA + "\n")
+
+	// bob learns about alice again in the roster sent after his own key.
+	bob.send(":pubkey " + keyB)
+	alice.expect("Key bob " + keyB + "\n")
+	bob.expect("Key alice " + keyA + "\n")
+
+	bob.send(":pubkey not-a-key")
+	bob.expect("Invalid public key.\n")
+
+	sealed := "!e2e 1 bm9uY2U Y2lwaGVy bob=d3JhcA"
+	alice.send(sealed)
+	bob.expect("[alice]: " + sealed + "\n")
+
+	alice.send(":quit")
+	if got := alice.expect("Goodbye.\n"); got != "Goodbye.\n" {
+		t.Fatalf("alice received unexpected data: %q", got)
+	}
+	bob.expect("Left alice\n")
 }

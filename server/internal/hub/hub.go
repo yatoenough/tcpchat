@@ -2,6 +2,7 @@ package hub
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"sync"
@@ -22,13 +23,15 @@ var (
 	ErrUserRegistered = errors.New("user already registered")
 	ErrUserLoggedIn   = errors.New("user is already logged in")
 	ErrInvalidLogin   = errors.New("invalid username or key")
+	ErrNotLoggedIn    = errors.New("connection is not logged in")
 )
 
 type client struct {
-	name string
-	conn net.Conn
-	send chan []byte
-	done chan struct{}
+	name   string
+	conn   net.Conn
+	send   chan []byte
+	done   chan struct{}
+	pubKey string // encoded end-to-end public key, empty until published
 }
 
 // writeLoop delivers queued messages to the client so that a slow reader
@@ -145,7 +148,35 @@ func (h *Hub) Remove(conn net.Conn) bool {
 	delete(h.clients, user.Normalize(c.name))
 	delete(h.conns, conn)
 	close(c.done)
+
+	if c.pubKey != "" {
+		h.announce(c, []byte(fmt.Sprintf("Left %s\n", c.name)))
+	}
 	return true
+}
+
+// PublishKey sets the end-to-end public key of the client on conn. The key
+// is announced to every other client as "Key <name> <key>", and the client
+// is sent the same line for every other user who has published one. Key
+// lines and departures all go through the clients' send queues, so each
+// client sees them in a consistent order.
+func (h *Hub) PublishKey(conn net.Conn, key string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	c, ok := h.conns[conn]
+	if !ok {
+		return ErrNotLoggedIn
+	}
+	c.pubKey = key
+	h.announce(c, []byte(fmt.Sprintf("Key %s %s\n", c.name, key)))
+
+	for _, other := range h.clients {
+		if other != c && other.pubKey != "" {
+			h.queue(c, []byte(fmt.Sprintf("Key %s %s\n", other.name, other.pubKey)))
+		}
+	}
+	return nil
 }
 
 // Broadcast queues message for every logged-in client except sender.
@@ -158,15 +189,30 @@ func (h *Hub) Broadcast(sender string, message string) {
 	defer h.mu.RUnlock()
 
 	for id, c := range h.clients {
-		if id == senderID {
-			continue
+		if id != senderID {
+			h.queue(c, msg)
 		}
-		select {
-		case c.send <- msg:
-		default:
-			slog.Warn("client too slow, disconnecting", "remote", c.conn.RemoteAddr())
-			_ = c.conn.Close()
+	}
+}
+
+// announce queues msg for every logged-in client except from. The caller
+// must hold h.mu.
+func (h *Hub) announce(from *client, msg []byte) {
+	for _, c := range h.clients {
+		if c != from {
+			h.queue(c, msg)
 		}
+	}
+}
+
+// queue hands msg to c's writer without blocking. A client whose queue is
+// full is disconnected. The caller must hold h.mu.
+func (h *Hub) queue(c *client, msg []byte) {
+	select {
+	case c.send <- msg:
+	default:
+		slog.Warn("client too slow, disconnecting", "remote", c.conn.RemoteAddr())
+		_ = c.conn.Close()
 	}
 }
 

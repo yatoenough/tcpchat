@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bufio"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -23,8 +24,15 @@ const (
 	keyPrompt      = "Enter key: "
 	chatPrompt     = "Welcome! Type text and hit Enter.\n"
 
+	// pubkeyCommand publishes the client's end-to-end public key: a 32-byte
+	// X25519 key in unpadded base64url.
+	pubkeyCommand = ":pubkey "
+	publicKeySize = 32
+
 	// MaxLineLength is the longest line, in bytes, a client may send.
-	MaxLineLength = 4096
+	// Encrypted messages carry a wrapped key per recipient, so they are
+	// much longer than the text they hold.
+	MaxLineLength = 16 * 1024
 
 	authTimeout  = time.Minute      // per prompt before logging in
 	idleTimeout  = 30 * time.Minute // between messages once logged in
@@ -134,6 +142,13 @@ func (s *session) chat(username string) {
 			continue
 		}
 
+		if arg, ok := strings.CutPrefix(message, pubkeyCommand); ok {
+			if err := s.publishKey(arg); err != nil {
+				return
+			}
+			continue
+		}
+
 		if result := command.Parse(message); result.Handled {
 			if result.Response != "" {
 				if err := s.write(result.Response); err != nil {
@@ -148,6 +163,19 @@ func (s *session) chat(username string) {
 
 		s.hub.Broadcast(username, fmt.Sprintf("[%s]: %s\n", username, message))
 	}
+}
+
+// publishKey validates and publishes an end-to-end public key. It returns
+// an error only if the connection failed.
+func (s *session) publishKey(arg string) error {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(arg))
+	if err != nil || len(raw) != publicKeySize {
+		return s.write("Invalid public key.\n")
+	}
+	if err := s.hub.PublishKey(s.conn, base64.RawURLEncoding.EncodeToString(raw)); err != nil {
+		return s.write("Could not publish key.\n")
+	}
+	return nil
 }
 
 func (s *session) disconnect() {
