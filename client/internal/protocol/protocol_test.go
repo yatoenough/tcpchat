@@ -33,6 +33,12 @@ func TestParse(t *testing.T) {
 		{"Commands:", System{Text: "Commands:"}},
 		{"  :help  Show this help message.", System{Text: "  :help  Show this help message."}},
 		{"[eve]: \x1b[2Jclear", Chat{From: "eve", Text: "[2Jclear"}},
+		{"Key alice " + strings.Repeat("A", 43), PeerKey{Name: "alice", Key: make([]byte, 32)}},
+		{"Key alice short", System{Text: "Key alice short"}},
+		{"Key not+valid " + strings.Repeat("A", 43), System{Text: "Key not+valid " + strings.Repeat("A", 43)}},
+		{"Left bob", PeerLeft{Name: "bob"}},
+		{"Left the building!", System{Text: "Left the building!"}},
+		{"[alice]: !e2e 1 a b c=d", Chat{From: "alice", Text: "!e2e 1 a b c=d"}},
 	}
 
 	for _, tt := range tests {

@@ -5,7 +5,11 @@
 // keep them in sync when the server's wording changes.
 package protocol
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/yatoenough/tcpchat/client/internal/e2e"
+)
 
 const (
 	UsernamePrompt   = "Welcome! Enter your username."
@@ -13,6 +17,14 @@ const (
 	RegisteredPrefix = "Registered. Your access key: "
 	JoinedLine       = "Welcome! Type text and hit Enter."
 	GoodbyeLine      = "Goodbye."
+
+	// PubkeyCommand publishes our end-to-end public key.
+	PubkeyCommand = ":pubkey "
+	// MaxLineLength is the longest line the server accepts, newline included.
+	MaxLineLength = 16 * 1024
+
+	peerKeyPrefix  = "Key "
+	peerLeftPrefix = "Left "
 
 	alreadyLoggedInPrefix = `User "`
 	alreadyLoggedInSuffix = `" is already logged in.`
@@ -46,6 +58,13 @@ type (
 	ServerError struct{ Text string }
 	// Chat is a message from another user.
 	Chat struct{ From, Text string }
+	// PeerKey announces another user's end-to-end public key.
+	PeerKey struct {
+		Name string
+		Key  []byte
+	}
+	// PeerLeft reports that a user who published a key disconnected.
+	PeerLeft struct{ Name string }
 	// System is any other line, such as command output.
 	System struct{ Text string }
 	// Disconnected reports that the connection ended. Err is nil when the
@@ -59,6 +78,8 @@ func (Registered) event()     {}
 func (Joined) event()         {}
 func (ServerError) event()    {}
 func (Chat) event()           {}
+func (PeerKey) event()        {}
+func (PeerLeft) event()       {}
 func (System) event()         {}
 func (Disconnected) event()   {}
 
@@ -83,6 +104,17 @@ func Parse(line string) Event {
 		if strings.HasPrefix(line, prefix) {
 			return ServerError{Text: line}
 		}
+	}
+
+	if rest, ok := strings.CutPrefix(line, peerKeyPrefix); ok {
+		if name, enc, ok := strings.Cut(rest, " "); ok && validUsername(name) {
+			if key, err := e2e.DecodePublic(enc); err == nil {
+				return PeerKey{Name: name, Key: key}
+			}
+		}
+	}
+	if name, ok := strings.CutPrefix(line, peerLeftPrefix); ok && validUsername(name) {
+		return PeerLeft{Name: name}
 	}
 
 	if from, text, ok := parseChat(line); ok {
