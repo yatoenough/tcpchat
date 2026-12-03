@@ -57,7 +57,8 @@ A terminal UI built with [Bubble Tea](https://github.com/charmbracelet/bubbletea
 | `-keys` | `<config dir>/tcpchat/keys.json` | File where access keys are saved. |
 
 When you register, the client saves your access key (per server and username)
-in the key file, readable only by you. Next time you log in with that username
+in the key file, readable only by you, along with your encryption identity
+and the keys of other users you have seen. Next time you log in with that username
 it sends the key automatically. If the server rejects the saved key, the
 client asks for it and saves the key you enter. The config dir is
 `~/Library/Application Support` on macOS, `~/.config` on Linux and
@@ -71,7 +72,9 @@ client asks for it and saves the key you enter. The config dir is
 | `Esc` | Back to login (while connecting or entering a key) |
 | `Ctrl+C` | Quit |
 
-Messages starting with `:` are sent to the server as commands.
+Messages starting with `:` are sent to the server as commands, except
+`:trust <name>`, which the client handles itself (see
+[Encryption](#encryption)).
 
 ## Authentication
 
@@ -80,6 +83,30 @@ or `-`; matched case-insensitively) and receive an access key. Reconnect with
 the same username and enter that key to log in. Accounts are kept in memory
 and are lost when the server restarts. Repeated failed logins from one IP are
 temporarily blocked.
+
+## Encryption
+
+The client encrypts chat messages end to end, so the server only relays
+ciphertext and cannot read or forge them.
+
+- On first join the client creates an X25519 identity key, saves it in the
+  key file next to your access key, and publishes the public half to the
+  server. The server passes public keys between online users.
+- Each message is encrypted once with a fresh key (AES-256-GCM). That key is
+  then wrapped for every online user with a key derived from the X25519
+  secret you share with them. Only you and that user can derive it, so a
+  message that decrypts is guaranteed to come from who it says.
+- Keys are pinned the first time you see them (trust on first use), and
+  their fingerprints are shown in the chat. Compare fingerprints with the
+  other person in some other way to rule out a server swapping keys. If
+  someone's key later changes, the client warns you and encrypts nothing for
+  them until you type `:trust <name>`.
+- Messages that were not encrypted, such as those from `nc` users, are
+  tagged `[unencrypted]`. `nc` users see only ciphertext from clients.
+
+Limitations: there is no forward secrecy (a stolen identity key exposes
+past messages sent to it), messages only reach users who are online, and the
+server still sees who talks to whom, when, and roughly how much.
 
 ## Commands
 
@@ -96,5 +123,5 @@ other chat participants.
 - [x] Authentication
 - [x] Command system (`:quit`, `:help`)
 - [x] Dedicated client application
-- [ ] End-to-end encryption
+- [x] End-to-end encryption
 - [ ] Server mesh topology & node auto-discovery
