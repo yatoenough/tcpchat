@@ -10,7 +10,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/yatoenough/tcpchat/client/internal/e2e"
 	"github.com/yatoenough/tcpchat/client/internal/keystore"
+	"github.com/yatoenough/tcpchat/client/internal/protocol"
 )
 
 // script drives one server-side connection.
@@ -121,11 +123,18 @@ func openStore(t *testing.T) *keystore.Store {
 }
 
 func TestRegisterChatAndQuit(t *testing.T) {
+	bob, err := e2e.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	got := make(chan string, 4)
 	addr := fakeServer(t, func(t *testing.T, c net.Conn, r *bufio.Reader) {
 		say(c, "Welcome! Enter your username.\n")
 		got <- hear(r)
 		say(c, "Registered. Your access key: NEWKEY\nWelcome! Type text and hit Enter.\n[bob]: hey alice\n")
+		got <- hear(r)
+		say(c, "Key bob "+e2e.EncodePublic(bob.Public())+"\n")
 		got <- hear(r)
 		got <- hear(r)
 		say(c, "Goodbye.\n")
@@ -139,18 +148,37 @@ func TestRegisterChatAndQuit(t *testing.T) {
 	if u := <-got; u != "alice" {
 		t.Fatalf("server got username %q", u)
 	}
-	if e, ok := keys.Get(addr, "alice"); !ok || e.Key != "NEWKEY" {
-		t.Fatalf("key not saved: %+v %v", e, ok)
+	e, ok := keys.Get(addr, "alice")
+	if !ok || e.Key != "NEWKEY" || e.Identity == "" {
+		t.Fatalf("key or identity not saved: %+v %v", e, ok)
+	}
+	alice, err := e2e.Unmarshal(e.Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := <-got; k != protocol.PubkeyCommand+e2e.EncodePublic(alice.Public()) {
+		t.Fatalf("server got %q, want the saved identity's public key", k)
 	}
 	h.until("bob's message", func(Model) bool { return h.linesContain("hey alice") })
+	if !h.linesContain("[unencrypted]") {
+		t.Fatal("plaintext message not marked as unencrypted")
+	}
 	if !h.linesContain("NEWKEY") {
 		t.Fatal("access key not shown to the user")
+	}
+	h.until("bob's key", func(m Model) bool { return m.e2e.trusted() == 1 })
+	if pinned, _ := keys.Get(addr, "alice"); pinned.Peers["bob"] != e2e.EncodePublic(bob.Public()) {
+		t.Fatalf("bob's key not pinned: %+v", pinned.Peers)
 	}
 
 	h.m.msgInput.SetValue("hello bob")
 	h.press(tea.KeyEnter)
-	if m := <-got; m != "hello bob" {
-		t.Fatalf("server got %q", m)
+	sealed := <-got
+	if strings.Contains(sealed, "hello") {
+		t.Fatalf("server got plaintext %q", sealed)
+	}
+	if text, err := e2e.Open("alice", "bob", bob, alice.Public(), sealed); err != nil || text != "hello bob" {
+		t.Fatalf("bob decrypted %q, %v", text, err)
 	}
 	if !h.linesContain("hello bob") {
 		t.Fatal("own message not shown")
@@ -162,6 +190,91 @@ func TestRegisterChatAndQuit(t *testing.T) {
 		t.Fatalf("server got %q", m)
 	}
 	h.until("quit", func(Model) bool { return h.quits })
+}
+
+// joinWithPeer registers alice on a fake server and returns the harness
+// once the chat is joined. The server sends extra after alice's key.
+func joinWithPeer(t *testing.T, keys *keystore.Store, extra func(c net.Conn)) *harness {
+	t.Helper()
+	addr := fakeServer(t, func(t *testing.T, c net.Conn, r *bufio.Reader) {
+		say(c, "Welcome! Enter your username.\n")
+		hear(r)
+		say(c, "Registered. Your access key: K\nWelcome! Type text and hit Enter.\n")
+		hear(r) // :pubkey
+		extra(c)
+		hear(r) // keep the connection open until the client sends again
+	})
+	h := newHarness(t, Options{Addr: addr, Username: "alice", Keys: keys})
+	h.press(tea.KeyEnter)
+	h.until("chat", func(m Model) bool { return m.state == stateChat })
+	return h
+}
+
+func TestIncomingMessageIsDecrypted(t *testing.T) {
+	bob, _ := e2e.Generate()
+	keys := openStore(t)
+	h := joinWithPeer(t, keys, func(c net.Conn) {
+		say(c, "Key bob "+e2e.EncodePublic(bob.Public())+"\n")
+		// Wait for alice's identity to be saved, then seal for it.
+		var alice e2e.Identity
+		for {
+			e, _ := keys.Get(c.LocalAddr().String(), "alice")
+			if id, err := e2e.Unmarshal(e.Identity); err == nil {
+				alice = id
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		line, _ := e2e.Seal("bob", bob, "secret \x1b[2Jplan", map[string][]byte{"alice": alice.Public()})
+		say(c, "[bob]: "+line+"\n")
+		say(c, "[mallory]: "+line+"\n")
+	})
+
+	h.until("decrypted message", func(Model) bool { return h.linesContain("secret [2Jplan") })
+	if h.linesContain("\x1b[2J") {
+		t.Fatal("decrypted text was not sanitized")
+	}
+	h.until("mallory's message", func(Model) bool { return h.linesContain("Could not decrypt a message from mallory") })
+}
+
+func TestChangedKeyIsNotTrusted(t *testing.T) {
+	old, _ := e2e.Generate()
+	replaced, _ := e2e.Generate()
+	addr := fakeServer(t, func(t *testing.T, c net.Conn, r *bufio.Reader) {
+		say(c, "Welcome! Enter your username.\n")
+		hear(r)
+		say(c, "Enter key: ")
+		hear(r)
+		say(c, "Welcome! Type text and hit Enter.\n")
+		hear(r) // :pubkey
+		say(c, "Key bob "+e2e.EncodePublic(replaced.Public())+"\n")
+		hear(r)
+	})
+	keys := openStore(t)
+	_ = keys.Put(addr, "alice", "K")
+	_ = keys.PinPeer(addr, "alice", "bob", e2e.EncodePublic(old.Public()))
+
+	h := newHarness(t, Options{Addr: addr, Username: "alice", Keys: keys})
+	h.press(tea.KeyEnter)
+	h.until("key change warning", func(Model) bool { return h.linesContain("encryption key changed") })
+
+	h.m.msgInput.SetValue("hi")
+	h.press(tea.KeyEnter)
+	if !h.linesContain("Not sent: no one to send to") {
+		t.Fatalf("message sent to an untrusted key; lines %q", h.m.lines)
+	}
+	if h.m.msgInput.Value() != "hi" {
+		t.Fatal("unsent message was cleared from the input")
+	}
+
+	h.m.msgInput.SetValue(":trust bob")
+	h.press(tea.KeyEnter)
+	if h.m.e2e.trusted() != 1 {
+		t.Fatal(":trust did not trust bob's new key")
+	}
+	if e, _ := keys.Get(h.m.addr, "alice"); e.Peers["bob"] != e2e.EncodePublic(replaced.Public()) {
+		t.Fatalf("new key not pinned: %+v", e.Peers)
+	}
 }
 
 func TestSavedKeyLogsInAutomatically(t *testing.T) {

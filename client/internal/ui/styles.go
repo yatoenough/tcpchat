@@ -25,6 +25,11 @@ var (
 	statusStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFDF5")).Background(accent).Padding(0, 1)
 	statusOffStyle = statusStyle.Background(lipgloss.Color("#5F5F5F"))
 
+	// Tags in front of chat messages that were not end-to-end encrypted, or
+	// that came from a key the user has not trusted.
+	plainTag      = hintStyle.Render("[unencrypted]") + " "
+	unverifiedTag = errorStyle.Render("[unverified key]") + " "
+
 	nameColors = []string{"#FF875F", "#5FD7FF", "#AFD75F", "#FFD75F", "#D787FF", "#5FFFAF", "#FF87AF", "#87AFFF"}
 )
 

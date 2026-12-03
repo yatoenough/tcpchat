@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -69,6 +70,9 @@ func (m Model) statusBar() string {
 	}
 
 	left := m.username + " @ " + m.addr + " • " + state
+	if m.state == stateChat {
+		left += fmt.Sprintf(" • e2e: %d", m.e2e.trusted())
+	}
 	right := "pgup/pgdown scroll • ctrl+c quit"
 
 	text := left

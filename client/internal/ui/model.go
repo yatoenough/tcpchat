@@ -19,8 +19,9 @@ import (
 
 const (
 	connectTimeout = 10 * time.Second
-	// maxMessageLength keeps messages under the server's 4096-byte line limit
-	// even when every character takes several bytes.
+	// maxMessageLength keeps encrypted messages for dozens of recipients
+	// under the server's line limit, even when every character takes
+	// several bytes.
 	maxMessageLength = 1000
 	maxHistory       = 2000
 )
@@ -87,6 +88,7 @@ type Model struct {
 	skipSavedKey bool   // the saved key was rejected; ask for it instead
 	typedKey     string // key entered by hand, saved once it works
 	saidGoodbye  bool
+	e2e          e2eState
 
 	loginErr string
 	endedErr string
@@ -295,10 +297,22 @@ func (m Model) updateChat(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.msgInput.Reset()
-			if !m.send(text) {
+			if arg, ok := strings.CutPrefix(text, trustCommand); ok && (arg == "" || arg[0] == ' ') {
+				m.trust(strings.TrimSpace(arg))
 				return m, nil
 			}
-			if !strings.HasPrefix(text, ":") {
+			if strings.HasPrefix(text, ":") {
+				m.send(text)
+				return m, nil
+			}
+
+			line, err := m.seal(text)
+			if err != nil {
+				m.addLine(errorLine("Not sent: " + err.Error() + "."))
+				m.msgInput.SetValue(text)
+				return m, nil
+			}
+			if m.send(line) {
 				// The server does not echo our own messages back.
 				m.addLine(chatLine(m.username, protocol.Sanitize(text)))
 			}
@@ -375,6 +389,10 @@ func (m Model) handleEvent(ev protocol.Event) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.typedKey = ""
+		m.startE2E()
+		if m.conn == nil {
+			return m, nil // sending the key failed
+		}
 		return m, tea.Batch(next, m.msgInput.Focus())
 
 	case protocol.ServerError:
@@ -391,7 +409,13 @@ func (m Model) handleEvent(ev protocol.Event) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case protocol.Chat:
-		m.addLine(chatLine(ev.From, ev.Text))
+		m.addLine(m.chatEvent(ev))
+
+	case protocol.PeerKey:
+		m.addPeer(ev.Name, ev.Key)
+
+	case protocol.PeerLeft:
+		m.removePeer(ev.Name)
 
 	case protocol.System:
 		if ev.Text == protocol.GoodbyeLine {
