@@ -3,7 +3,7 @@
 A multi-client TCP chat server built with concurrent connection handling, message broadcasting, and thread-safe client management. Designed to demonstrate low-level network programming and socket management over raw TCP sockets. Uses goroutines for per-client socket reading/writing and synchronized channels for thread-safe message broadcasting. *Currently in early development stage, features and architecture may change*
 
 ![tcpchat client: two users chatting](example/chat.png)
-
+![tcpchat: encryption showcase](example/e2e.png)
 
 ## Installation and running
 
@@ -14,7 +14,7 @@ git clone https://github.com/yatoenough/tcpchat.git
 cd tcpchat
 ```
 
-2. Run the server
+1. Run the server
 
 ```bash
 cd server
@@ -30,7 +30,7 @@ just run
 The server listens on `:6767` by default; pass `-addr` to change it
 (e.g. `go run ./cmd/server -addr 127.0.0.1:7000` or `just run -addr 127.0.0.1:7000`).
 
-3. Run the client (in another terminal)
+1. Run the client (in another terminal)
 
 ```bash
 cd client
@@ -41,7 +41,7 @@ Any line-based TCP tool can connect too, e.g. `nc localhost 6767`, but it
 cannot read messages from the client: they are end-to-end encrypted (see
 [Encryption](#encryption)), so it only shows `!e2e ...` lines.
 
-4. Run the tests
+1. Run the tests
 
 ```bash
 (cd server && go test -race ./...)   # or: just test, in each directory
@@ -125,6 +125,7 @@ which the client handles; they are not sent to other chat participants.
 | `:trust <name>` | Trust a user's changed encryption key. Handled by the client, never sent to the server. |
 
 ## Roadmap
+
 - [x] Core TCP chat functionality
 - [x] Authentication
 - [x] Command system (`:quit`, `:help`)
